@@ -1,0 +1,44 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+.Spotlight-V100
+.Trashes
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.moved-aside
+*.xccheckout
+*.xcscmblueprint
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Packages/
+
+# CocoaPods and Carthage build output
+Pods/
+Carthage/Build/
+Carthage/Checkouts/
+
+# Generated Apple build and test artifacts
+*.xcarchive
+*.xcresult
+*.xccovreport
+*.xccovarchive
+*.profdata
+*.gcda
+*.gcno
+
+# Local environment and editor state
+.env
+.env.*
+!.env.example
+*.swp
+*.swo
+*~
