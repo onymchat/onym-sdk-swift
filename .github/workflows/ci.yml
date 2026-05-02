@@ -1,0 +1,31 @@
+name: CI
+
+# Pre-flight on PR / push to main: build the four FFI staticlibs for the
+# host arch only and run swift test. Cheap (~4-8 min) — catches the
+# common breakages (FFI signature drift, Swift wrapper compile errors,
+# integration-test regressions) without paying for the full Apple-targets
+# cross-compile that the Release workflow does.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Rust 1.88.0 (host target only)
+        run: rustup toolchain install 1.88.0 --profile minimal
+
+      - name: Build host FFI staticlibs
+        run: ./scripts/build-host-libs.sh
+
+      - name: swift test
+        run: swift test
