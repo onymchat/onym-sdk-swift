@@ -1,0 +1,12 @@
+// Single umbrella header for the four sep-*-ffi staticlibs. The
+// upstream per-type .h files each carry their own typedef of
+// `onym_byte_buffer_t` and clang's module compiler refuses to import
+// all four together (it treats the duplicate typedefs as distinct
+// types). COnymFFI.h declares the struct ONCE and re-declares all 25
+// FFI functions; link-time semantics are unchanged because the .a
+// files use the same #[repr(C)] layout.
+
+module COnymFFI {
+    umbrella header "include/COnymFFI.h"
+    export *
+}
