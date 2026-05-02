@@ -1,0 +1,7 @@
+[toolchain]
+# Match the four sep-*-ffi crates and their onym-plonk-prover path dep
+# (all pinned to 1.88.0 in the onym-contracts submodule). Drift here
+# would split the build graph and double the recompile time.
+channel = "1.88.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

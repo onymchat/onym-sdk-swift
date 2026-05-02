@@ -104,7 +104,20 @@ Errors are surfaced as `OnymError` with the verbatim message from the
 underlying FFI — already names the offending parameter, expected
 length, etc.
 
-## Build
+## Install (consume from another Swift package)
+
+Add this to your consumer's `Package.swift`:
+
+```swift
+.package(url: "https://github.com/onymchat/onym-sdk-swift.git", from: "0.0.1"),
+```
+
+The released tag pins a `.binaryTarget` pointing at a pre-built
+`OnymFFI.xcframework` attached to the matching GitHub Release —
+SwiftPM downloads it at resolve time, so consumers don't need Rust,
+the submodule, or any cross-compile toolchain.
+
+## Build (development)
 
 ```sh
 git submodule update --init --recursive
@@ -113,9 +126,20 @@ swift test --configuration release
 ```
 
 The host build is enough for `swift test`, `swift build`, and Xcode
-development against the SDK. **Cross-compilation to iOS targets +
-XCFramework packaging is a follow-up** — see
-`scripts/build-xcframework.sh` (currently a stub).
+development against the SDK. For cross-compiling the four FFI
+staticlibs to all Apple targets and packaging them as a single
+`OnymFFI.xcframework`:
+
+```sh
+./scripts/build-xcframework.sh   # writes build/OnymFFI.xcframework
+```
+
+This is what `.github/workflows/release.yml` invokes when cutting a
+release. To cut a release manually:
+
+```sh
+gh workflow run Release -f tag=v0.0.1
+```
 
 ## Versioning
 
@@ -147,9 +171,21 @@ have their own release cycles in `onym-contracts`.
 │       ├── OneOnOne.swift       ← 2 oneonone fns
 │       └── Tyranny.swift        ← 6 tyranny fns
 ├── Tests/OnymSDKTests/
+├── rust/
+│   └── onym-ffi-umbrella/       ← fat-LTO staticlib that pulls the four
+│                                  sep-*-ffi crates into one libonym_ffi.a
+│                                  for shipping (~9 MB/arch vs ~109 MB
+│                                  if libtool-merging the four standalone
+│                                  staticlibs)
 ├── scripts/
-│   ├── build-host-libs.sh       ← cargo build → build/host/*.a
-│   └── build-xcframework.sh     ← TODO (XCFramework cross-compile)
+│   ├── build-host-libs.sh       ← cargo build → build/host/*.a (dev loop)
+│   ├── build-xcframework.sh     ← umbrella + lipo + create-xcframework
+│   ├── validate-xcframework.sh  ← pre-tag gate: nm symbol-presence per
+│   │                              slice + swift build a scratch consumer
+│   └── package-release.sh       ← zip xcframework, checksum, gen Package.release.swift
+├── .github/workflows/
+│   ├── ci.yml                   ← PR/push: build-host-libs + swift test
+│   └── release.yml              ← workflow_dispatch: tag-only release w/ xcframework
 ├── External/
 │   └── onym-contracts/          ← submodule
 └── build/host/                  ← gitignored, populated by build-host-libs.sh

@@ -30,5 +30,5 @@ public enum OnymSDK {
     /// Semantic version of this SDK release. Bump when the public Swift
     /// API surface changes; FFI ABI changes (from the submodule) are
     /// tracked separately via the pinned commit.
-    public static let version = "0.1.0"
+    public static let version = "0.0.1"
 }
