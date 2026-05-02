@@ -107,6 +107,11 @@ PROBE_DIR="$OUT_DIR/probe"
 rm -rf "$PROBE_DIR"
 mkdir -p "$PROBE_DIR/Sources/Probe"
 
+# SwiftPM rejects absolute paths in .binaryTarget(path:) — the path
+# must be relative to the package root. Symlink the xcframework into
+# the probe dir and reference it by its basename.
+ln -s "$XCF" "$PROBE_DIR/$(basename "$XCF")"
+
 cat > "$PROBE_DIR/Package.swift" <<EOF
 // swift-tools-version: 5.9
 import PackageDescription
@@ -118,7 +123,7 @@ let package = Package(
     targets: [
         .binaryTarget(
             name: "COnymFFI",
-            path: "$XCF"
+            path: "$(basename "$XCF")"
         ),
         .target(
             name: "Probe",
