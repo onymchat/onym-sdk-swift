@@ -25,7 +25,7 @@ jobs:
 
     steps:
       - name: Checkout (with submodules)
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
         with:
           submodules: recursive
           fetch-depth: 0
@@ -61,6 +61,24 @@ jobs:
             rustup target add --toolchain 1.88.0 "$tgt"
           done
 
+      # Cache cargo registry + per-crate target/ dirs. Without cache,
+      # 5 cross-compiles × ~5-min cold each + the umbrella's fat-LTO
+      # pass approaches the 90-min job timeout. Keys include the
+      # toolchain channel so a 1.88.0 → 1.x bump invalidates cleanly.
+      - name: Cache cargo registry + targets
+        uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae  # v2.9.1
+        with:
+          # Each FFI crate has its own target/; the umbrella has its
+          # own at rust/onym-ffi-umbrella/target. List both so the
+          # action's target-dir hashing covers everything.
+          workspaces: |
+            rust/onym-ffi-umbrella -> target
+            External/onym-contracts/plonk/sep-common-ffi -> target
+            External/onym-contracts/plonk/sep-anarchy-ffi -> target
+            External/onym-contracts/plonk/sep-oneonone-ffi -> target
+            External/onym-contracts/plonk/sep-tyranny-ffi -> target
+          key: rust-1.88.0-${{ hashFiles('rust/onym-ffi-umbrella/Cargo.lock') }}
+
       - name: Build host libs
         run: ./scripts/build-host-libs.sh
 
@@ -69,6 +87,9 @@ jobs:
 
       - name: Build OnymFFI.xcframework
         run: ./scripts/build-xcframework.sh
+
+      - name: Validate XCFramework (pre-tag gate)
+        run: ./scripts/validate-xcframework.sh
 
       - name: Package release artifacts
         run: ./scripts/package-release.sh --tag "${{ inputs.tag }}" --repo "${{ github.repository }}"

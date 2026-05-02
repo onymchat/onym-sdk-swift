@@ -1,25 +1,27 @@
 #!/bin/sh
-# Cross-compile the four FFI staticlibs to Apple targets and bundle as
-# a single XCFramework for shipping in the OnymSDK Swift Package via a
-# .binaryTarget.
+# Cross-compile the umbrella Rust crate (rust/onym-ffi-umbrella) to all
+# Apple targets and bundle as a single XCFramework for shipping in the
+# OnymSDK Swift Package via a .binaryTarget.
 #
 # Usage:
 #   ./scripts/build-xcframework.sh [--out-dir DIR]
 #
 # Inputs:
-#   External/onym-contracts/plonk/sep-{common,anarchy,oneonone,tyranny}-ffi
-#   Sources/COnymFFI/include/COnymFFI.h    (umbrella header)
+#   rust/onym-ffi-umbrella/                ← path-deps the four sep-*-ffi crates
+#   External/onym-contracts/plonk/sep-*-ffi  (via the umbrella's deps)
+#   Sources/COnymFFI/include/COnymFFI.h    (umbrella header for the C ABI)
 #
 # Output:
 #   <out-dir>/OnymFFI.xcframework
 #
-# Layout strategy: the umbrella COnymFFI.h declares all 25 symbols
-# against a shared `onym_byte_buffer_t` typedef, so we libtool-merge
-# the four per-crate staticlibs into a single libOnymFFI.a per
-# architecture. Result: one XCFramework, one .binaryTarget, one
-# linker line for the consumer. Rust mangles the shared dep symbols
-# (ark-bls12-381, jellyfish) with the parent crate's hash so the
-# four .a files do not collide on merge.
+# Why an umbrella crate (not libtool-merge of 4 standalone .a's): each
+# per-type FFI crate's standalone staticlib carries its own copy of
+# jellyfish + arkworks (~27 MB after fat LTO inside the crate). libtool
+# concatenates rather than dedupes, so merging yields ~109 MB per arch.
+# The umbrella crate consumes the four FFI crates as rlibs and emits
+# one staticlib with a single fat-LTO pass — measured ~9 MB per arch on
+# the host build, ~12x smaller. Every consumer of every release pays
+# for SDK download size, so this matters.
 
 set -eu
 
@@ -41,13 +43,15 @@ if [ ! -d "$CONTRACTS_ROOT/plonk" ]; then
     exit 1
 fi
 
+UMBRELLA_DIR="$REPO_ROOT/rust/onym-ffi-umbrella"
+[ -d "$UMBRELLA_DIR" ] || { echo "missing umbrella crate at $UMBRELLA_DIR" >&2; exit 1; }
+
 HEADER_SRC="$REPO_ROOT/Sources/COnymFFI/include/COnymFFI.h"
 [ -f "$HEADER_SRC" ] || { echo "missing umbrella header: $HEADER_SRC" >&2; exit 1; }
 
 STAGING="$OUT_DIR/staging-xcf"
 XCFRAMEWORK="$OUT_DIR/OnymFFI.xcframework"
-
-CRATES="sep-common-ffi sep-anarchy-ffi sep-oneonone-ffi sep-tyranny-ffi"
+LIB_NAME="libonym_ffi.a"
 
 TARGETS_MACOS="aarch64-apple-darwin x86_64-apple-darwin"
 TARGETS_IOS_DEVICE="aarch64-apple-ios"
@@ -56,76 +60,61 @@ ALL_TARGETS="$TARGETS_MACOS $TARGETS_IOS_DEVICE $TARGETS_IOS_SIM"
 
 require_target() {
     target="$1"
-    crate_dir="$2"
-    # rustup respects per-dir rust-toolchain.toml; query+install scoped
-    # to that toolchain by running from inside the crate dir.
-    if ! ( cd "$crate_dir" && rustup target list --installed | grep -q "^${target}\$" ); then
-        echo "==> Installing Rust target $target (toolchain pinned by $crate_dir)"
-        ( cd "$crate_dir" && rustup target add "$target" )
+    # rustup respects the per-dir rust-toolchain.toml when invoked from
+    # inside the crate dir — installs the target into the toolchain
+    # pinned by rust/onym-ffi-umbrella/rust-toolchain.toml (1.88.0).
+    if ! ( cd "$UMBRELLA_DIR" && rustup target list --installed | grep -q "^${target}\$" ); then
+        echo "==> Installing Rust target $target (toolchain pinned by $UMBRELLA_DIR)"
+        ( cd "$UMBRELLA_DIR" && rustup target add "$target" )
     fi
 }
 
-build_target_for_crate() {
+build_target() {
     target="$1"
-    crate="$2"
-    crate_dir="$CONTRACTS_ROOT/plonk/$crate"
-    [ -d "$crate_dir" ] || { echo "missing FFI crate at $crate_dir" >&2; exit 1; }
-    require_target "$target" "$crate_dir"
-    echo "==> cargo build --release --target $target  ($crate)"
-    ( cd "$crate_dir" && cargo build --release --target "$target" )
+    require_target "$target"
+    echo "==> cargo build --release --target $target  (umbrella)"
+    ( cd "$UMBRELLA_DIR" && cargo build --release --target "$target" )
 }
 
-underscore() { echo "$1" | tr '-' '_'; }
-
-# 1. Build all crates × all targets
+# 1. Build umbrella for every Apple target (one cargo invocation each;
+#    fat-LTO across the four sep-*-ffi rlibs happens inside the umbrella's
+#    release profile — see rust/onym-ffi-umbrella/Cargo.toml).
 rm -rf "$STAGING" "$XCFRAMEWORK"
 mkdir -p "$STAGING"
 
 for target in $ALL_TARGETS; do
-    for crate in $CRATES; do
-        build_target_for_crate "$target" "$crate"
-    done
+    build_target "$target"
 done
 
-# 2. Per-target merge: libtool -static the four .a files into one libOnymFFI.a
+# 2. Stage per-arch artifacts for lipo.
 for target in $ALL_TARGETS; do
+    src="$UMBRELLA_DIR/target/$target/release/$LIB_NAME"
+    [ -f "$src" ] || { echo "missing $src" >&2; exit 1; }
     target_dir="$STAGING/$target"
     mkdir -p "$target_dir"
-    inputs=""
-    for crate in $CRATES; do
-        u="$(underscore "$crate")"
-        src="$CONTRACTS_ROOT/plonk/$crate/target/$target/release/libonym_${u}.a"
-        if [ ! -f "$src" ]; then
-            echo "missing staticlib: $src" >&2
-            exit 1
-        fi
-        inputs="$inputs $src"
-    done
-    echo "==> libtool -static -> $target_dir/libOnymFFI.a"
-    # shellcheck disable=SC2086
-    libtool -static -o "$target_dir/libOnymFFI.a" $inputs
+    cp "$src" "$target_dir/$LIB_NAME"
 done
 
-# 3. lipo per Apple platform slice
+# 3. lipo per Apple platform slice.
 PLATFORMS_DIR="$STAGING/platforms"
 mkdir -p "$PLATFORMS_DIR"
 
 mkdir -p "$PLATFORMS_DIR/macos"
 echo "==> lipo macOS universal (arm64 + x86_64)"
 lipo -create \
-    "$STAGING/aarch64-apple-darwin/libOnymFFI.a" \
-    "$STAGING/x86_64-apple-darwin/libOnymFFI.a" \
-    -output "$PLATFORMS_DIR/macos/libOnymFFI.a"
+    "$STAGING/aarch64-apple-darwin/$LIB_NAME" \
+    "$STAGING/x86_64-apple-darwin/$LIB_NAME" \
+    -output "$PLATFORMS_DIR/macos/$LIB_NAME"
 
 mkdir -p "$PLATFORMS_DIR/ios"
-cp "$STAGING/aarch64-apple-ios/libOnymFFI.a" "$PLATFORMS_DIR/ios/libOnymFFI.a"
+cp "$STAGING/aarch64-apple-ios/$LIB_NAME" "$PLATFORMS_DIR/ios/$LIB_NAME"
 
 mkdir -p "$PLATFORMS_DIR/ios-sim"
 echo "==> lipo iOS-sim universal (arm64 + x86_64)"
 lipo -create \
-    "$STAGING/aarch64-apple-ios-sim/libOnymFFI.a" \
-    "$STAGING/x86_64-apple-ios/libOnymFFI.a" \
-    -output "$PLATFORMS_DIR/ios-sim/libOnymFFI.a"
+    "$STAGING/aarch64-apple-ios-sim/$LIB_NAME" \
+    "$STAGING/x86_64-apple-ios/$LIB_NAME" \
+    -output "$PLATFORMS_DIR/ios-sim/$LIB_NAME"
 
 # 4. Stage headers — XCFramework wants a per-slice headers dir with
 #    the umbrella + a module.modulemap so Swift sees `import COnymFFI`.
@@ -142,11 +131,12 @@ EOF
 # 5. xcodebuild -create-xcframework
 echo "==> xcodebuild -create-xcframework -> $XCFRAMEWORK"
 xcodebuild -create-xcframework \
-    -library "$PLATFORMS_DIR/macos/libOnymFFI.a"   -headers "$HEADERS_STAGE" \
-    -library "$PLATFORMS_DIR/ios/libOnymFFI.a"     -headers "$HEADERS_STAGE" \
-    -library "$PLATFORMS_DIR/ios-sim/libOnymFFI.a" -headers "$HEADERS_STAGE" \
+    -library "$PLATFORMS_DIR/macos/$LIB_NAME"   -headers "$HEADERS_STAGE" \
+    -library "$PLATFORMS_DIR/ios/$LIB_NAME"     -headers "$HEADERS_STAGE" \
+    -library "$PLATFORMS_DIR/ios-sim/$LIB_NAME" -headers "$HEADERS_STAGE" \
     -output "$XCFRAMEWORK"
 
 echo
 echo "XCFramework built:"
 echo "  $XCFRAMEWORK"
+du -sh "$XCFRAMEWORK" 2>/dev/null || true

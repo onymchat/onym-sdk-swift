@@ -1,0 +1,34 @@
+[package]
+name = "onym-ffi-umbrella"
+version = "0.0.1"
+edition = "2021"
+publish = false
+description = "Umbrella staticlib that pulls the four sep-*-ffi crates from the onym-contracts submodule into one fat-LTO build for OnymFFI.xcframework distribution."
+license = "MIT"
+
+[lib]
+name = "onym_ffi"
+crate-type = ["staticlib"]
+
+# Path deps into the External/onym-contracts submodule. The four FFI
+# crates expose `crate-type = ["staticlib", "cdylib", "rlib"]` so we
+# can consume them as rlibs here and let cargo's fat LTO dedupe their
+# shared jellyfish + arkworks monomorphizations into the umbrella's
+# single libonym_ffi.a output.
+[dependencies]
+onym-sep-common-ffi   = { path = "../../External/onym-contracts/plonk/sep-common-ffi" }
+onym-sep-anarchy-ffi  = { path = "../../External/onym-contracts/plonk/sep-anarchy-ffi" }
+onym-sep-oneonone-ffi = { path = "../../External/onym-contracts/plonk/sep-oneonone-ffi" }
+onym-sep-tyranny-ffi  = { path = "../../External/onym-contracts/plonk/sep-tyranny-ffi" }
+
+# Profile applies to the whole dep graph when the umbrella is the top-
+# level crate being built — so the four FFI crates are recompiled under
+# these settings, and fat LTO crosses the dep boundary. panic =
+# "unwind" is preserved (NOT abort) because each FFI boundary uses
+# catch_unwind to convert Rust panics into FFI errors — switching to
+# abort would silently turn that error path into process termination.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "debuginfo"

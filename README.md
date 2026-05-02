@@ -171,9 +171,17 @@ have their own release cycles in `onym-contracts`.
 │       ├── OneOnOne.swift       ← 2 oneonone fns
 │       └── Tyranny.swift        ← 6 tyranny fns
 ├── Tests/OnymSDKTests/
+├── rust/
+│   └── onym-ffi-umbrella/       ← fat-LTO staticlib that pulls the four
+│                                  sep-*-ffi crates into one libonym_ffi.a
+│                                  for shipping (~9 MB/arch vs ~109 MB
+│                                  if libtool-merging the four standalone
+│                                  staticlibs)
 ├── scripts/
-│   ├── build-host-libs.sh       ← cargo build → build/host/*.a
-│   ├── build-xcframework.sh     ← cross-compile + lipo + create-xcframework
+│   ├── build-host-libs.sh       ← cargo build → build/host/*.a (dev loop)
+│   ├── build-xcframework.sh     ← umbrella + lipo + create-xcframework
+│   ├── validate-xcframework.sh  ← pre-tag gate: nm symbol-presence per
+│   │                              slice + swift build a scratch consumer
 │   └── package-release.sh       ← zip xcframework, checksum, gen Package.release.swift
 ├── .github/workflows/
 │   ├── ci.yml                   ← PR/push: build-host-libs + swift test

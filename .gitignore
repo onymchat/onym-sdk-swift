@@ -21,6 +21,11 @@ xcuserdata/
 .swiftpm/
 Packages/
 
+# Rust (umbrella crate at rust/onym-ffi-umbrella) — target/ is huge
+# and reproducible from Cargo.lock; Cargo.lock IS committed for
+# release-build determinism.
+rust/**/target/
+
 # CocoaPods and Carthage build output
 Pods/
 Carthage/Build/
